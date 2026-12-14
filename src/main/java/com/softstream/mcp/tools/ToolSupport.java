@@ -14,10 +14,10 @@ final class ToolSupport {
   static final int DRAFT = 1;
 
   static final List<String> EXPENSE_FIELDS = List.of("id", "expenseSeq", "statusSelect",
-      "employee", "company", "currency", "inTaxTotal", "taxTotal");
+      "employee", "company", "currency", "exTaxTotal", "taxTotal", "inTaxTotal");
   static final List<String> LINE_FIELDS = List.of("id", "expenseDate", "expenseProduct",
-      "totalAmount", "totalTax", "untaxedAmount", "comments", "employee", "currency",
-      "expense", "generalExpense", "kilometricExpense", "justificationMetaFile");
+      "totalAmount", "totalTax", "untaxedAmount", "comments", "employee", "currency", "paymentMode",
+      "expense", "generalExpense", "kilometricExpense", "justificationMetaFile", "version");
 
   private static final ObjectMapper MAPPER = new ObjectMapper();
 

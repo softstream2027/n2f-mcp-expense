@@ -4,6 +4,7 @@ import static com.softstream.mcp.tools.ToolSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.softstream.mcp.axelor.AxelorClient;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -108,7 +109,33 @@ public class ExpenseTools {
       putRef(data, "generalExpense", id);
       axelor.update(LINE, line.path("id").asLong(), data);
     }
-    return Map.of("expenseId", id, "attachedLineIds", expenseLineIdList);
+
+    JsonNode freshLines = linesOf(id);
+    BigDecimal exTax = BigDecimal.ZERO;
+    BigDecimal tax = BigDecimal.ZERO;
+    BigDecimal inTax = BigDecimal.ZERO;
+    for (JsonNode line : freshLines) {
+      BigDecimal lineInTax = decimal(line, "totalAmount");
+      BigDecimal lineTax = decimal(line, "totalTax");
+      BigDecimal lineExTax = decimal(line, "untaxedAmount");
+      if (lineExTax.compareTo(BigDecimal.ZERO) == 0) {
+        lineExTax = lineInTax.subtract(lineTax);
+      }
+      exTax = exTax.add(lineExTax);
+      tax = tax.add(lineTax);
+      inTax = inTax.add(lineInTax);
+    }
+    JsonNode freshExpense = axelor.fetch(EXPENSE, id, EXPENSE_FIELDS);
+    Map<String, Object> totals = new LinkedHashMap<>();
+    totals.put("id", id);
+    totals.put("version", freshExpense.path("version").asInt());
+    totals.put("exTaxTotal", exTax);
+    totals.put("taxTotal", tax);
+    totals.put("inTaxTotal", inTax);
+    axelor.update(EXPENSE, id, totals);
+
+    return Map.of("expenseId", id, "attachedLineIds", expenseLineIdList,
+        "exTaxTotal", exTax, "taxTotal", tax, "inTaxTotal", inTax);
   }
 
   @McpTool(name = "delete_expense", description = "Supprime une note en brouillon et sans ligne",
@@ -139,5 +166,17 @@ public class ExpenseTools {
       if (id != 0) return id;
     }
     return 0;
+  }
+
+  private static BigDecimal decimal(JsonNode node, String field) {
+    JsonNode value = node.path(field);
+    if (value.isMissingNode() || value.isNull() || value.asText("").isBlank()) {
+      return BigDecimal.ZERO;
+    }
+    try {
+      return new BigDecimal(value.asText());
+    } catch (NumberFormatException e) {
+      return BigDecimal.ZERO;
+    }
   }
 }

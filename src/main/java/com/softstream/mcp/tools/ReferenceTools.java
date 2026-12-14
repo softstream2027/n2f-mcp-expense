@@ -38,6 +38,13 @@ public class ReferenceTools {
     return find("com.axelor.apps.base.db.Currency", "self.code LIKE :name", code, List.of("id", "code", "name"));
   }
 
+  @McpTool(name = "search_payment_modes", description = "Trouve un mode de paiement Axelor par son nom",
+      annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
+  public Object paymentModes(@McpToolParam(description = "Nom ou partie du nom") String name) {
+    return find("com.axelor.apps.account.db.PaymentMode", "self.name LIKE :name", name,
+        List.of("id", "name", "code"));
+  }
+
   private Object find(String model, String domain, String text, List<String> fields) {
     String like = "%" + (text == null ? "" : text) + "%";
     return plain(axelor.search(model, domain, Map.of("name", like), fields, 30, 0));

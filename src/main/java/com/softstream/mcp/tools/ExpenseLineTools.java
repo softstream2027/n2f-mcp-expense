@@ -59,6 +59,7 @@ public class ExpenseLineTools {
       @McpToolParam(description = "Montant TVA", required = false) BigDecimal totalTax,
       @McpToolParam(description = "Commentaire", required = false) String comments,
       @McpToolParam(description = "Id devise", required = false) Long currencyId,
+      @McpToolParam(description = "Id mode de paiement", required = false) Long paymentModeId,
       @McpToolParam(description = "Seul 'general' est gere", required = false) String expenseLineType,
       @McpToolParam(description = "Accepte pour compatibilite, non utilise", required = false) Long companyId) {
     if (expenseLineType != null && !"general".equalsIgnoreCase(expenseLineType)) {
@@ -71,6 +72,7 @@ public class ExpenseLineTools {
     amounts(data, totalAmount, totalTax);
     if (comments != null) data.put("comments", comments);
     putRef(data, "currency", currencyId);
+    putRef(data, "paymentMode", paymentModeId);
     if (!confirm) return preview("create_expense_line", data);
     JsonNode created = axelor.create(LINE, data);
     return Map.of("expenseLineId", created.path("id").asLong());
