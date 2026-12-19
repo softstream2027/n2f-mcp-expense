@@ -7,30 +7,44 @@ import java.io.IOException;
 import java.net.CookieManager;
 import java.net.CookiePolicy;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
-/** Unique point d'acces a l'API REST Axelor : session, CSRF, reconnexion, erreurs. */
+/**
+ * Acces Axelor en LECTURE SEULE : aucune methode create/update/delete/upload. Seule exception : expensePdf, qui ne peut
+ * executer QUE l'action d'impression configuree (axelor.expense-print-action) sur le modele Expense.
+ * (search et fetch sont des POST cote Axelor, mais ne modifient rien.) Un test verifie la liste des methodes publiques.
+ */
 @Component
 public class AxelorClient {
 
+  private static final Logger LOG = LoggerFactory.getLogger(AxelorClient.class);
+  private static final int MAX_LIMIT = 100;
+  private static final int MAX_PDF_BYTES = 10 * 1024 * 1024;
+  private static final String EXPENSE_MODEL = "com.axelor.apps.hr.db.Expense";
+
   private final AxelorProperties config;
   private final ObjectMapper mapper;
+  private final String printAction;
   private CookieManager cookies;
   private HttpClient http;
 
-  public AxelorClient(AxelorProperties config, ObjectMapper mapper) {
+  public AxelorClient(AxelorProperties config, ObjectMapper mapper,
+      @Value("${axelor.expense-print-action:}") String printAction) {
     this.config = config;
     this.mapper = mapper;
+    this.printAction = printAction;
   }
 
   public JsonNode search(String model, String domain, Map<String, Object> context,
@@ -41,7 +55,7 @@ public class AxelorClient {
       data.put("_domainContext", context);
     }
     return json("POST", "/ws/rest/" + model + "/search", Map.of(
-        "fields", fields, "limit", limit, "offset", offset,
+        "fields", fields, "limit", Math.min(Math.max(limit, 1), MAX_LIMIT), "offset", Math.max(offset, 0),
         "sortBy", List.of("-id"), "data", data));
   }
 
@@ -55,57 +69,65 @@ public class AxelorClient {
     return record;
   }
 
-  public JsonNode create(String model, Map<String, Object> data) {
-    return json("PUT", "/ws/rest/" + model, Map.of("data", data)).path("data").path(0);
-  }
-
-  /** data doit contenir "version" (verrou optimiste). */
-  public JsonNode update(String model, long id, Map<String, Object> data) {
-    return json("POST", "/ws/rest/" + model + "/" + id, Map.of("data", data)).path("data").path(0);
-  }
-
-  public void delete(String model, long id, int version) {
-    json("DELETE", "/ws/rest/" + model + "/" + id + "?version=" + version, null);
-  }
-
+  /** Liste (metadonnees) des justificatifs d'une ligne. */
   public JsonNode attachments(String model, long id) {
     return json("GET", "/ws/dms/attachments/" + model + "/" + id, null).path("data");
   }
 
-  public void attach(String model, long id, long metaFileId) {
-    json("PUT", "/ws/dms/attachments/" + model + "/" + id,
-        Map.of("records", List.of(Map.of("id", metaFileId))));
-  }
-
-  /** Televerse un fichier et retourne l'identifiant du MetaFile. */
-  public long upload(String fileName, String contentType, byte[] bytes) {
-    String body = send("POST", "/ws/files/upload",
-        HttpRequest.BodyPublishers.ofByteArray(bytes),
-        Map.of("Content-Type", "application/octet-stream",
-            "X-File-Id", UUID.randomUUID().toString(),
-            "X-File-Name", URLEncoder.encode(fileName, StandardCharsets.UTF_8).replace("+", "%20"),
-            "X-File-Type", contentType,
-            "X-File-Size", String.valueOf(bytes.length),
-            "X-File-Offset", "0"));
-    JsonNode root = parse(body);
-    JsonNode id = root.has("id") ? root.path("id") : root.path("data").path("id");
-    if (!id.isIntegralNumber()) {
-      throw new AxelorException("MetaFile absent de la reponse de televersement.");
+  /**
+   * PDF d'une note (rapport Axelor). L'action vient UNIQUEMENT de la configuration, jamais d'un appelant.
+   * Le controle de perimetre (qui a le droit de voir cette note) est fait par l'appelant avant cet appel.
+   */
+  public byte[] expensePdf(long expenseId) {
+    if (printAction == null || printAction.isBlank()) {
+      throw new AxelorException("AXELOR_EXPENSE_PRINT_ACTION n'est pas configure.");
     }
-    return id.longValue();
+    JsonNode response = json("POST", "/ws/action", Map.of(
+        "model", EXPENSE_MODEL, "action", printAction.trim(),
+        "data", Map.of("context", Map.of("_model", EXPENSE_MODEL, "id", expenseId))));
+    String link = reportLink(response);
+    if (link == null) {
+      LOG.warn("Aucun lien de rapport dans la reponse Axelor : {}", abbreviate(response.toString()));
+      throw new AxelorException("Lien du rapport introuvable dans la reponse Axelor.");
+    }
+    byte[] pdf = download(link);
+    boolean isPdf = pdf.length > 4 && pdf[0] == '%' && pdf[1] == 'P' && pdf[2] == 'D' && pdf[3] == 'F';
+    if (!isPdf) {
+      LOG.warn("Le fichier telecharge n'est pas un PDF (lien : {})", abbreviate(link));
+      throw new AxelorException("Le fichier genere par Axelor n'est pas un PDF.");
+    }
+    if (pdf.length > MAX_PDF_BYTES) {
+      throw new AxelorException("PDF trop volumineux (10 Mo maximum).");
+    }
+    return pdf;
   }
 
-  /** Execute une action Axelor (ex. impression) sur un enregistrement ; retourne la reponse JSON. */
-  public JsonNode action(String action, String model, long id) {
-    Map<String, Object> context = new LinkedHashMap<>();
-    context.put("_model", model);
-    context.put("id", id);
-    return json("POST", "/ws/action", Map.of(
-        "model", model, "action", action, "data", Map.of("context", context)));
+  /** Meilleur candidat de lien dans la reponse (action html : view.views[].name), par ordre de priorite. */
+  static String reportLink(JsonNode node) {
+    List<String> texts = new ArrayList<>();
+    collect(node, texts);
+    for (String marker : List.of("files/report", "/content/download", "download")) {
+      for (String s : texts) {
+        if (s.contains(marker)) return s;
+      }
+    }
+    for (String s : texts) {
+      if (s.toLowerCase().contains(".pdf") && (s.contains("/") || s.contains("?"))) return s;
+    }
+    return null;
   }
 
-  /** Telecharge un fichier genere par Axelor (lien relatif ou absolu) avec la session courante. */
-  public synchronized byte[] download(String link) {
+  private static void collect(JsonNode node, List<String> out) {
+    if (node == null) return;
+    if (node.isTextual()) {
+      out.add(node.asText());
+      return;
+    }
+    for (JsonNode child : node) collect(child, out);
+  }
+
+  /** Telecharge un fichier genere par Axelor : seul le chemin du lien est garde, l'hote est toujours celui d'Axelor. */
+  private synchronized byte[] download(String link) {
     String path = normalizeLink(link);
     try {
       if (http == null) login();
@@ -120,7 +142,8 @@ public class AxelorClient {
       }
       return response.body();
     } catch (IOException e) {
-      throw new AxelorException("Axelor injoignable : " + e.getMessage());
+      LOG.warn("Axelor injoignable : {}", e.getMessage());
+      throw new AxelorException("Axelor injoignable.");
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new AxelorException("Appel Axelor interrompu.");
@@ -144,20 +167,25 @@ public class AxelorClient {
     return l.startsWith("/") ? l : "/" + l;
   }
 
+  private static String abbreviate(String s) {
+    return s.length() > 400 ? s.substring(0, 400) + "..." : s;
+  }
+
   private JsonNode json(String method, String path, Object payload) {
     try {
       var publisher = payload == null ? HttpRequest.BodyPublishers.noBody()
           : HttpRequest.BodyPublishers.ofByteArray(mapper.writeValueAsBytes(payload));
-      JsonNode root = parse(send(method, path, publisher,
-          Map.of("Content-Type", "application/json", "Accept", "application/json")));
+      JsonNode root = parse(send(method, path, publisher));
       // Axelor repond souvent HTTP 200 avec status != 0 en cas d'erreur
       if (root.path("status").asInt(0) != 0) {
         JsonNode data = root.path("data");
-        throw new AxelorException("Axelor : " + data.path("message").asText(data.toString()));
+        LOG.warn("Axelor erreur sur {} {} : {}", method, path, data); // detail complet : logs uniquement
+        String msg = data.path("message").asText("operation refusee");
+        throw new AxelorException("Axelor : " + (msg.length() > 200 ? msg.substring(0, 200) : msg));
       }
       return root;
     } catch (IOException e) {
-      throw new AxelorException("Serialisation impossible : " + e.getMessage());
+      throw new AxelorException("Serialisation impossible.");
     }
   }
 
@@ -169,33 +197,32 @@ public class AxelorClient {
     }
   }
 
-  private synchronized String send(String method, String path,
-      HttpRequest.BodyPublisher body, Map<String, String> headers) {
+  private synchronized String send(String method, String path, HttpRequest.BodyPublisher body) {
     try {
       if (http == null) login();
-      HttpResponse<String> response = exchange(method, path, body, headers);
+      HttpResponse<String> response = exchange(method, path, body);
       int status = response.statusCode();
       if (status == 401 || status == 403 || status == 302) {
         login(); // session expiree
-        response = exchange(method, path, body, headers);
+        response = exchange(method, path, body);
       }
       if (response.statusCode() >= 300) {
         throw new AxelorException("Axelor HTTP " + response.statusCode() + " sur " + method + " " + path);
       }
       return response.body();
     } catch (IOException e) {
-      throw new AxelorException("Axelor injoignable : " + e.getMessage());
+      LOG.warn("Axelor injoignable : {}", e.getMessage());
+      throw new AxelorException("Axelor injoignable.");
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new AxelorException("Appel Axelor interrompu.");
     }
   }
 
-  private HttpResponse<String> exchange(String method, String path,
-      HttpRequest.BodyPublisher body, Map<String, String> headers)
+  private HttpResponse<String> exchange(String method, String path, HttpRequest.BodyPublisher body)
       throws IOException, InterruptedException {
-    HttpRequest.Builder request = request(path).method(method, body);
-    headers.forEach(request::header);
+    HttpRequest.Builder request = request(path).method(method, body)
+        .header("Content-Type", "application/json").header("Accept", "application/json");
     cookies.getCookieStore().getCookies().stream()
         .filter(c -> c.getName().equals("CSRF-TOKEN")).findFirst()
         .ifPresent(c -> request.header("X-CSRF-Token", c.getValue()));
