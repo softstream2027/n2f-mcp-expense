@@ -4,8 +4,10 @@ import static com.softstream.mcp.tools.ToolSupport.*;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.softstream.mcp.axelor.AxelorClient;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,18 +67,28 @@ public class PrintTools {
     return result;
   }
 
-  /** Premier texte de la reponse qui ressemble a un lien de rapport (action html : view.views[].name). */
+  /** Meilleur candidat de lien dans la reponse (action html : view.views[].name), par ordre de priorite. */
   static String reportLink(JsonNode node) {
-    if (node == null) return null;
-    if (node.isTextual()) {
-      String s = node.asText();
-      return s.contains("files/report") || s.toLowerCase().contains(".pdf") ? s : null;
+    List<String> texts = new ArrayList<>();
+    collect(node, texts);
+    for (String marker : List.of("files/report", "/content/download", "download")) {
+      for (String s : texts) {
+        if (s.contains(marker)) return s;
+      }
     }
-    for (JsonNode child : node) {
-      String found = reportLink(child);
-      if (found != null) return found;
+    for (String s : texts) {
+      if (s.toLowerCase().contains(".pdf") && (s.contains("/") || s.contains("?"))) return s;
     }
     return null;
+  }
+
+  private static void collect(JsonNode node, List<String> out) {
+    if (node == null) return;
+    if (node.isTextual()) {
+      out.add(node.asText());
+      return;
+    }
+    for (JsonNode child : node) collect(child, out);
   }
 
   private static String abbreviate(String s) {

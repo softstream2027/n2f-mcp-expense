@@ -100,7 +100,6 @@ public class AxelorClient {
     Map<String, Object> context = new LinkedHashMap<>();
     context.put("_model", model);
     context.put("id", id);
-    context.put("_id", id);
     return json("POST", "/ws/action", Map.of(
         "model", model, "action", action, "data", Map.of("context", context)));
   }
