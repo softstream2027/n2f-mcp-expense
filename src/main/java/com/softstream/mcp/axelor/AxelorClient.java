@@ -95,6 +95,56 @@ public class AxelorClient {
     return id.longValue();
   }
 
+  /** Execute une action Axelor (ex. impression) sur un enregistrement ; retourne la reponse JSON. */
+  public JsonNode action(String action, String model, long id) {
+    Map<String, Object> context = new LinkedHashMap<>();
+    context.put("_model", model);
+    context.put("id", id);
+    context.put("_id", id);
+    return json("POST", "/ws/action", Map.of(
+        "model", model, "action", action, "data", Map.of("context", context)));
+  }
+
+  /** Telecharge un fichier genere par Axelor (lien relatif ou absolu) avec la session courante. */
+  public synchronized byte[] download(String link) {
+    String path = normalizeLink(link);
+    try {
+      if (http == null) login();
+      HttpResponse<byte[]> response = rawGet(path);
+      int status = response.statusCode();
+      if (status == 401 || status == 403 || status == 302) {
+        login();
+        response = rawGet(path);
+      }
+      if (response.statusCode() >= 300) {
+        throw new AxelorException("Axelor HTTP " + response.statusCode() + " sur GET " + path.split("\\?")[0]);
+      }
+      return response.body();
+    } catch (IOException e) {
+      throw new AxelorException("Axelor injoignable : " + e.getMessage());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new AxelorException("Appel Axelor interrompu.");
+    }
+  }
+
+  private HttpResponse<byte[]> rawGet(String path) throws IOException, InterruptedException {
+    HttpRequest.Builder request = request(path).GET();
+    cookies.getCookieStore().getCookies().stream()
+        .filter(c -> c.getName().equals("CSRF-TOKEN")).findFirst()
+        .ifPresent(c -> request.header("X-CSRF-Token", c.getValue()));
+    return http.send(request.build(), HttpResponse.BodyHandlers.ofByteArray());
+  }
+
+  private static String normalizeLink(String link) {
+    String l = link.trim();
+    if (l.startsWith("http://") || l.startsWith("https://")) {
+      URI uri = URI.create(l);
+      l = uri.getRawPath() + (uri.getRawQuery() == null ? "" : "?" + uri.getRawQuery());
+    }
+    return l.startsWith("/") ? l : "/" + l;
+  }
+
   private JsonNode json(String method, String path, Object payload) {
     try {
       var publisher = payload == null ? HttpRequest.BodyPublishers.noBody()
