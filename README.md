@@ -8,7 +8,8 @@ Serveur MCP (Java 21, Spring Boot 3.5, Spring AI 1.1.8, Streamable HTTP) pour le
     mvn clean package
     java -jar target/softstream-expense-mcp-0.0.1-SNAPSHOT.jar
 
-Endpoint : http://127.0.0.1:8090/mcp (`Authorization: Bearer $MCP_API_KEY` si la cle est definie).
+Endpoint : http://127.0.0.1:8090/mcp (`Authorization: Bearer <JWT>`). Le JWT doit etre signe avec le secret partage
+`MCP_JWT_SECRET` (au moins 32 caracteres) et contenir les claims requis, dont `employeeId` et l'audience `mcp-n2f`.
 
 ## Outils
 | Domaine | Outils |
@@ -51,9 +52,12 @@ Créer le fichier local `.env` à partir de `.env.example`, puis démarrer avec 
 
 ```bash
 cp .env.example .env
-# renseigner les valeurs Axelor et, obligatoirement, MCP_API_KEY
+# renseigner les valeurs Axelor et MCP_JWT_SECRET (au moins 32 caracteres, obligatoire)
 docker-compose up -d --build
 ```
+
+Generer une valeur aleatoire pour `MCP_JWT_SECRET` (par exemple `openssl rand -hex 32`), la mettre dans `.env`,
+puis redemarrer le conteneur. Le meme secret doit etre utilise par le service qui emet les JWT.
 
 Endpoint : `http://127.0.0.1:8090/mcp`.
 
