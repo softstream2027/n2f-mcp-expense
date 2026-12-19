@@ -19,7 +19,6 @@ import java.util.Objects;
 import java.util.Set;
 import org.springaicommunity.mcp.annotation.McpTool;
 import org.springaicommunity.mcp.annotation.McpToolParam;
-import org.springaicommunity.mcp.context.McpMeta;
 import org.springframework.stereotype.Component;
 
 /**
@@ -48,9 +47,8 @@ public class ExpenseTools {
       annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
   public Map<String, Object> listMine(
       @McpToolParam(description = "Date de debut AAAA-MM-JJ") String from,
-      @McpToolParam(description = "Date de fin incluse AAAA-MM-JJ") String to,
-      McpMeta meta) {
-    Caller c = access.current("list_my_expenses", meta);
+      @McpToolParam(description = "Date de fin incluse AAAA-MM-JJ") String to) {
+    Caller c = access.current("list_my_expenses");
     return listFor(c, Set.of(c.employeeId()), from, to);
   }
 
@@ -61,9 +59,8 @@ public class ExpenseTools {
   public Map<String, Object> listTeam(
       @McpToolParam(description = "Date de debut AAAA-MM-JJ") String from,
       @McpToolParam(description = "Date de fin incluse AAAA-MM-JJ") String to,
-      @McpToolParam(description = "Id d'un collaborateur de l'equipe", required = false) Long employeeId,
-      McpMeta meta) {
-    return teamFor(access.current("list_team_expenses", meta), employeeId, from, to);
+      @McpToolParam(description = "Id d'un collaborateur de l'equipe", required = false) Long employeeId) {
+    return teamFor(access.current("list_team_expenses"), employeeId, from, to);
   }
 
   @McpTool(name = "get_expense",
@@ -71,18 +68,16 @@ public class ExpenseTools {
           + " (date, type de depense, TTC, TVA, commentaire). Echoue si la note est hors de mon perimetre.",
       annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
   public Map<String, Object> get(
-      @McpToolParam(description = "Id de la note (champ id de list_my_expenses)") Long expenseId,
-      McpMeta meta) {
-    return detailFor(access.current("get_expense", meta), expenseId);
+      @McpToolParam(description = "Id de la note (champ id de list_my_expenses)") Long expenseId) {
+    return detailFor(access.current("get_expense"), expenseId);
   }
 
   @McpTool(name = "list_attachments",
       description = "Liste les justificatifs (noms de fichiers) d'une ligne de note de frais de mon perimetre",
       annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
   public Object attachments(
-      @McpToolParam(description = "Id de la ligne (champ id dans lines de get_expense)") Long expenseLineId,
-      McpMeta meta) {
-    return attachmentsFor(access.current("list_attachments", meta), expenseLineId);
+      @McpToolParam(description = "Id de la ligne (champ id dans lines de get_expense)") Long expenseLineId) {
+    return attachmentsFor(access.current("list_attachments"), expenseLineId);
   }
 
   @McpTool(name = "print_expense",
@@ -91,18 +86,18 @@ public class ExpenseTools {
           + " ne jamais faire relire ce base64 par le LLM.",
       annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false, idempotentHint = true))
   public Map<String, Object> print(
-      @McpToolParam(description = "Id de la note") Long expenseId, McpMeta meta) {
-    return printFor(access.current("print_expense", meta), expenseId);
+      @McpToolParam(description = "Id de la note") Long expenseId) {
+    return printFor(access.current("print_expense"), expenseId);
   }
 
   @McpTool(name = "list_my_team",
       description = "Moi-meme et, pour un manager, mes collaborateurs (meme societe). Jamais d'autres employes.",
       annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
-  public Object team(@McpToolParam(description = "Partie du nom", required = false) String name, McpMeta meta) {
-    return teamMembers(access.current("list_my_team", meta), name);
+  public Object team(@McpToolParam(description = "Partie du nom", required = false) String name) {
+    return teamMembers(access.current("list_my_team"), name);
   }
 
-  // ---- logique (package-private : testable sans McpMeta) ----
+  // ---- logique (package-private : testable sans contexte MCP) ----
 
   Map<String, Object> teamFor(Caller c, Long employeeId, String from, String to) {
     if (!c.manager()) {

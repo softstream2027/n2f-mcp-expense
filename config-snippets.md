@@ -9,7 +9,6 @@
 mcp:
   jwt-secret: ${MCP_JWT_SECRET}          # >= 32 caracteres, obligatoire (pas de defaut)
   jwt-audience: mcp-n2f
-  allow-meta-identity: false             # true seulement en dev local, jamais en prod
 ```
 Supprimer `mcp.api-key` / MCP_API_KEY   (plus utilises).
 

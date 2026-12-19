@@ -14,8 +14,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springaicommunity.mcp.context.McpMeta;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
@@ -23,8 +21,8 @@ import org.springframework.stereotype.Component;
 
 /**
  * Qui appelle, avec quel role, dans quelle societe, pour quelle equipe.
- * Identite : claim employeeId du JWT VERIFIE (jamais le LLM). _meta n'est accepte que si
- * mcp.allow-meta-identity=true (dev local). Role/societe/equipe : recalcules depuis Axelor (cache 30 s).
+ * Identite : claim employeeId du JWT VERIFIE (jamais le LLM ni les metadonnees MCP).
+ * Role/societe/equipe : recalcules depuis Axelor (cache 30 s).
  * Fail-closed : sans identite ou sans role n2f, rien ne repond. Chaque appel est journalise (logger "audit").
  */
 @Component
@@ -53,21 +51,17 @@ public class Access {
 
   private final Map<Long, Cached> cache = new ConcurrentHashMap<>();
   private final AxelorClient axelor;
-  private final boolean allowMeta;
 
-  public Access(AxelorClient axelor, @Value("${mcp.allow-meta-identity:false}") boolean allowMeta) {
+  public Access(AxelorClient axelor) {
     this.axelor = axelor;
-    this.allowMeta = allowMeta;
   }
 
-  public Caller current(String tool, McpMeta meta) {
+  public Caller current(String tool) {
     try {
       Object claim = null;
       Authentication auth = SecurityContextHolder.getContext().getAuthentication();
       if (auth instanceof JwtAuthenticationToken jwt) {
         claim = jwt.getToken().getClaim("employeeId");
-      } else if (allowMeta && meta != null) {
-        claim = meta.get("employeeId");
       }
       Caller c = resolve(employeeIdFrom(claim));
       AUDIT.info("tool={} employee={} user={} manager={}", tool, c.employeeId(), c.userId(), c.manager());
