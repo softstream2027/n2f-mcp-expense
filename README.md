@@ -11,31 +11,33 @@ Serveur MCP (Java 21, Spring Boot 3.5, Spring AI 1.1.8, Streamable HTTP) pour le
 Endpoint : http://127.0.0.1:8090/mcp (`Authorization: Bearer <JWT>`). Le JWT doit etre signe avec le secret partage
 `MCP_JWT_SECRET` (au moins 32 caracteres) et contenir les claims requis, dont `employeeId` et l'audience `mcp-n2f`.
 
+L'endpoint `POST /auth/token` accepte `{"username":"...","password":"..."}` et doit etre expose uniquement sur HTTPS. MCP verifie les identifiants
+sur Axelor, associe le compte par `User.code` a un unique `Employee`, verifie son role N2F, puis retourne un JWT HS256
+valide cinq minutes. Le mot de passe n'est ni conserve ni journalise. Le client de l'agent doit utiliser ce jeton pour
+chaque connexion MCP utilisateur ; ne pas remettre `MCP_API_KEY` comme Bearer statique.
+
 ## Outils
-| Domaine | Outils |
+| Domaine | Outils actuellement exposes |
 |---|---|
-| Notes | search_expenses, get_expense, create_expense, add_expense_lines, delete_expense |
-| Lignes | search_expense_lines, get_expense_line, create_expense_line, update_expense_line, delete_expense_line |
-| Justificatifs | list_attachments, add_expense_line_attachment, delete_attachment |
-| Referentiels | search_employees, search_expense_products, search_currencies |
+| Notes | `list_my_expenses`, `list_team_expenses`, `get_expense`, `print_expense` |
+| Equipe et justificatifs | `list_my_team`, `list_attachments` |
+
+Le code actuellement present est en lecture seule. Les outils de creation/modification de lignes mentionnes dans
+les anciennes notes d'integration ne sont pas exposes par ce serveur.
 
 ## Regles de securite
 - Modification et suppression uniquement sur des notes en brouillon.
 - `confirm=false` donne un apercu. Le LLM pouvant mettre `true` lui-meme, l'agent doit obtenir l'accord humain.
-- Le serveur agit avec un seul compte Axelor : lui donner des droits limites (module frais).
-  L'agent doit imposer l'employeeId de l'utilisateur connecte, sinon il peut lire les frais des autres.
+- Les outils MCP lisent Axelor avec le compte de service configure sur le serveur ; lui donner des droits limites.
+- L'identite utilisateur est verifiee via `POST /auth/token`. La recherche utilise `User.code` comme identifiant de
+  connexion et refuse les comptes sans exactement un employe ou sans role N2F. Confirmer ce champ sur votre instance.
+- Exposer `/auth/token` uniquement sous HTTPS, conserver `MCP_JWT_SECRET` prive et mettre un reverse proxy avec une
+  limitation de debit adaptee a votre deploiement.
 
 ## Integration avec l'agent existant
-Les noms `create_expense_line`, `get_expense`, `add_expense_lines` et leurs parametres sont conserves.
-Pour les justificatifs, AxelorAttachmentService peut etre remplace par :
-
-    axelorTools.callTool("add_expense_line_attachment", Map.of(
-        "expenseLineId", lineId,
-        "fileName", file.getOriginalFilename(),
-        "contentBase64", Base64.getEncoder().encodeToString(file.getBytes())));
-
-Verifier que `callTool` leve une exception quand le resultat MCP porte `isError`,
-sinon un echec serait affiche comme "attached".
+L'agent appelle `POST /auth/token` avec les identifiants saisis par l'utilisateur, puis ouvre une connexion MCP
+distincte avec le JWT emis. Le JWT porte l'employe verifie ; aucun `employeeId` fourni par le client ou le modele ne
+sert a signer l'identite.
 
 ## A valider sur votre instance
 1. Champs Axelor (verifies sur la branche master d'axelor-open-suite ; votre version peut differer).

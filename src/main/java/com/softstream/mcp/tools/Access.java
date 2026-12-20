@@ -81,6 +81,11 @@ public class Access {
     return fresh;
   }
 
+  /** Verifie qu'un employe authentifie a aussi un acces N2F autorise. */
+  public Caller authorizeEmployee(long employeeId) {
+    return resolve(employeeId);
+  }
+
   private Caller load(long employeeId) {
     JsonNode emp = fetchOrDenied(EMPLOYEE, employeeId, List.of("id", "user"));
     long userId = emp.path("user").path("id").asLong(0);
