@@ -14,65 +14,24 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import org.springaicommunity.mcp.annotation.McpTool;
-import org.springaicommunity.mcp.annotation.McpToolParam;
-import org.springaicommunity.mcp.context.McpMeta;
-import org.springframework.stereotype.Component;
 
 /**
- * Outils "mes notes de frais" : l'employe n'est JAMAIS un parametre. L'agent ecrit l'id utilisateur Axelor dans
- * _meta.userId (pas le modele) ; le serveur en deduit la fiche employe, filtre lui-meme et refuse tout appel sans identite.
+ * Ancienne implementation conservee pour ses tests de logique. Les outils MCP exposes utilisent Access et le JWT
+ * verifie via ExpenseTools ; cette classe n'est volontairement pas un bean Spring.
  */
-@Component
-public class MyExpenseTools {
+class MyExpenseTools {
 
   private static final int PAGE = 100;
   private static final int MAX_PAGES = 20;
   private static final int MAX_EXPENSES = 50;
 
   private final AxelorClient axelor;
-  private final EmployeeDirectory directory;
 
-  public MyExpenseTools(AxelorClient axelor, EmployeeDirectory directory) {
+  MyExpenseTools(AxelorClient axelor) {
     this.axelor = axelor;
-    this.directory = directory;
   }
 
-  @McpTool(name = "list_my_expenses",
-      description = "Liste les notes de frais de l'employe connecte (jamais celles d'un autre) qui ont au moins une ligne"
-          + " datee dans la periode. Renvoie id, reference, date, statut, montant TTC, devise.",
-      annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
-  public Map<String, Object> list(
-      @McpToolParam(description = "Date de debut AAAA-MM-JJ") String from,
-      @McpToolParam(description = "Date de fin incluse AAAA-MM-JJ") String to,
-      McpMeta meta) {
-    return listFor(directory.employeeIdOf(callerUserId(meta)), from, to);
-  }
-
-  @McpTool(name = "get_my_expense_lines",
-      description = "Lignes (articles) d'UNE note de frais de l'employe connecte : date, type de depense, montant TTC,"
-          + " TVA, commentaire. Echoue si la note n'appartient pas a l'employe.",
-      annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
-  public Map<String, Object> lines(
-      @McpToolParam(description = "Id de la note de frais (champ id de list_my_expenses)") Long expenseId,
-      McpMeta meta) {
-    return linesFor(directory.employeeIdOf(callerUserId(meta)), expenseId);
-  }
-
-  @McpTool(name = "get_my_profile",
-      description = "Profil de l'utilisateur connecte : son id utilisateur et la fiche employe qui lui est liee. Sans parametre.",
-      annotations = @McpTool.McpAnnotations(readOnlyHint = true, destructiveHint = false))
-  public Map<String, Object> profile(McpMeta meta) {
-    long userId = callerUserId(meta);
-    EmployeeDirectory.Entry employee = directory.resolve(userId);
-    Map<String, Object> result = new LinkedHashMap<>();
-    result.put("userId", userId);
-    result.put("employeeId", employee.employeeId());
-    result.put("employeeName", employee.name());
-    return result;
-  }
-
-  // ---- logique (package-private : testable sans McpMeta) ----
+  // ---- logique conservee pour les tests de regression ----
 
   Map<String, Object> listFor(long employeeId, String from, String to) {
     LocalDate f = parse(from);
@@ -98,7 +57,7 @@ public class MyExpenseTools {
       JsonNode data = res.path("data");
       if (!data.isArray() || data.size() == 0) break;
       for (JsonNode line : data) {
-        long parent = ExpenseTools.parentId(line);
+        long parent = parentId(line);
         if (parent == 0) continue;
         LocalDate d = lineDate(line);
         LocalDate known = firstDate.get(parent);

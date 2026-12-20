@@ -27,7 +27,7 @@ class MyExpenseToolsTest {
   private static final ObjectMapper MAPPER = new ObjectMapper();
 
   private final AxelorClient axelor = mock(AxelorClient.class);
-  private final MyExpenseTools tools = new MyExpenseTools(axelor, mock(EmployeeDirectory.class));
+  private final MyExpenseTools tools = new MyExpenseTools(axelor);
 
   private static JsonNode json(String s) throws Exception {
     return MAPPER.readTree(s);
@@ -35,11 +35,11 @@ class MyExpenseToolsTest {
 
   @Test
   void identiteAbsenteOuInvalideEstRefusee() {
-    assertThrows(IllegalStateException.class, () -> userIdFrom(null));
-    assertThrows(IllegalStateException.class, () -> userIdFrom(0));
-    assertThrows(IllegalStateException.class, () -> userIdFrom("19"));
-    assertEquals(19L, userIdFrom(19));
-    assertEquals(19L, userIdFrom(19L));
+    assertThrows(IllegalStateException.class, () -> employeeIdFrom(null));
+    assertThrows(IllegalStateException.class, () -> employeeIdFrom(0));
+    assertThrows(IllegalStateException.class, () -> employeeIdFrom("19"));
+    assertEquals(19L, employeeIdFrom(19));
+    assertEquals(19L, employeeIdFrom(19L));
   }
 
   @Test

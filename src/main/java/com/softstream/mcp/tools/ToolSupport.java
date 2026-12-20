@@ -4,12 +4,14 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.softstream.mcp.axelor.AxelorClient;
 import com.softstream.mcp.axelor.AxelorException;
+import com.softstream.mcp.tools.Access.Caller;
 import java.time.LocalDate;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import org.springaicommunity.mcp.context.McpMeta;
+import java.util.stream.Collectors;
 
 final class ToolSupport {
 
@@ -68,20 +70,68 @@ final class ToolSupport {
   /** Message unique pour "inexistante" et "appartient a un autre" : on ne revele pas l'existence d'une note. */
   static final String NOT_YOURS = "Note de frais introuvable pour cet employe.";
 
-  /**
-   * Utilisateur Axelor appelant : transmis par l'agent dans _meta.userId (jamais fourni par le modele). Refus si
-   * absent : un appel sans identite ne doit jamais retourner de donnees. Chaque module traduit ensuite cet utilisateur
-   * selon ses besoins (fiche employe pour les notes de frais, etc.).
-   */
-  static long callerUserId(McpMeta meta) {
-    return userIdFrom(meta == null ? null : meta.get("userId"));
-  }
-
-  static long userIdFrom(Object value) {
+  /** Convert a verified JWT employeeId claim to a strictly positive integer. */
+  static long employeeIdFrom(Object value) {
     if (value instanceof Number n && n.longValue() > 0) {
-      return n.longValue();
+      long id = n.longValue();
+      if (n.doubleValue() == id) return id;
     }
     throw new IllegalStateException("Identite de l'utilisateur absente : appel refuse.");
+  }
+
+  /** Format trusted numeric IDs for Axelor's domain syntax; reject empty or invalid scopes. */
+  static String inList(Collection<Long> ids) {
+    if (ids == null || ids.isEmpty() || ids.stream().anyMatch(id -> id == null || id <= 0)) {
+      throw new IllegalArgumentException("Perimetre employe invalide.");
+    }
+    return ids.stream().sorted().map(String::valueOf).collect(Collectors.joining(","));
+  }
+
+  static IllegalArgumentException notYours() {
+    return new IllegalArgumentException(NOT_YOURS);
+  }
+
+  /** Resolve the expense parent across Axelor's three expense-line relations. */
+  static long parentId(JsonNode line) {
+    for (String field : List.of("expense", "generalExpense", "kilometricExpense")) {
+      long id = line.path(field).path("id").asLong(0);
+      if (id > 0) return id;
+    }
+    return 0;
+  }
+
+  /** Require both an authorized employee and the caller's active company. */
+  static boolean inScope(Caller caller, JsonNode expense) {
+    long employeeId = expense.path("employee").path("id").asLong(0);
+    long companyId = expense.path("company").path("id").asLong(0);
+    return caller != null && caller.canRead(employeeId) && companyId > 0 && companyId == caller.companyId();
+  }
+
+  static JsonNode readableExpense(AxelorClient axelor, Caller caller, long expenseId) {
+    JsonNode expense;
+    try {
+      expense = axelor.fetch(EXPENSE, expenseId, EXPENSE_FIELDS);
+    } catch (AxelorException e) {
+      if (isNotFound(e)) throw notYours();
+      throw e;
+    }
+    if (!inScope(caller, expense)) throw notYours();
+    return expense;
+  }
+
+  static JsonNode readableLine(AxelorClient axelor, Caller caller, long lineId) {
+    JsonNode line;
+    try {
+      line = axelor.fetch(LINE, lineId, LINE_FIELDS);
+    } catch (AxelorException e) {
+      if (isNotFound(e)) throw notYours();
+      throw e;
+    }
+    long ownerId = line.path("employee").path("id").asLong(0);
+    long expenseId = parentId(line);
+    if (expenseId == 0 || (ownerId > 0 && !caller.canRead(ownerId))) throw notYours();
+    readableExpense(axelor, caller, expenseId);
+    return line;
   }
 
   /** La note, uniquement si elle appartient a cet employe ; sinon la meme erreur qu'une note inexistante. */
