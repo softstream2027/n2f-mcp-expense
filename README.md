@@ -1,7 +1,7 @@
 # Socle Axelor + Agent IA (Spring AI + MCP)
 
 - `n2f-agent-ai` (8082) : échange session Axelor → JWT, chat (ChatClient + client MCP)
-- `mcp-server` (8081) : serveur MCP, tool `countMyExpenses`
+- `mcp-server` (3000) : serveur MCP, tool `countMyExpenses`
 - `nginx.conf` : reverse proxy, agent exposé sous `/axelor-erp/agent/`
 
 ## Lancer

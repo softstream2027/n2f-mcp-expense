@@ -1,4 +1,4 @@
-server.port: 8081
+server.port: 3000
 
 spring:
   application.name: axelor-mcp-server
