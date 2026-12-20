@@ -38,7 +38,7 @@ jobs:
         with:
           images: ${{ env.DOCKERHUB_REPOSITORY }}
           tags: |
-            type=sha
+            type=ref,event=branch
             type=raw,value=latest,enable={{is_default_branch}}
             type=ref,event=tag
 
