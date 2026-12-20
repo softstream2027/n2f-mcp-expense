@@ -1,100 +1,124 @@
-# SoftStream Expense MCP
+# Socle Axelor + Agent IA (Spring AI + MCP)
 
-Serveur MCP (Java 21, Spring Boot 3.5, Spring AI 1.1.8, Streamable HTTP) pour les notes de frais Axelor.
+- `n2f-agent-ai` (8082) : échange session Axelor → JWT, chat (ChatClient + client MCP)
+- `mcp-server` (8081) : serveur MCP, tool `countMyExpenses`
+- `nginx.conf` : reverse proxy, agent exposé sous `/axelor-erp/agent/`
 
-## Demarrage
-    cp .env.example .env      # completer, puis :
-    set -a; . ./.env; set +a
-    mvn clean package
-    java -jar target/softstream-expense-mcp-0.0.1-SNAPSHOT.jar
+## Lancer
+```bash
+cp .env.example .env      # renseigner les valeurs
+docker compose up --build
+```
+Ouvrir Axelor sur `http://localhost/axelor-erp` et se connecter.
 
-Endpoint : http://127.0.0.1:8090/mcp (`Authorization: Bearer <JWT>`). Le JWT doit etre signe avec le secret partage
-`MCP_JWT_SECRET` (au moins 32 caracteres) et contenir les claims requis, dont `employeeId` et l'audience `mcp-n2f`.
+## Tester (console du navigateur, onglet Axelor connecté)
+```js
+const csrf = document.cookie.split('; ').find(c => c.startsWith('CSRF-TOKEN='))?.split('=')[1];
+const { access_token } = await (await fetch('/axelor-erp/agent/auth/exchange', {
+  method: 'POST', credentials: 'include', headers: { 'X-CSRF-Token': csrf } })).json();
 
-L'endpoint `POST /auth/token` accepte `{"username":"...","password":"..."}` et doit etre expose uniquement sur HTTPS. MCP verifie les identifiants
-sur Axelor, associe le compte par `User.code` a un unique `Employee`, verifie son role N2F, puis retourne un JWT HS256
-valide cinq minutes. Le mot de passe n'est ni conserve ni journalise. Le client de l'agent doit utiliser ce jeton pour
-chaque connexion MCP utilisateur ; ne pas remettre `MCP_API_KEY` comme Bearer statique.
+const r = await fetch('/axelor-erp/agent/api/chat', {
+  method: 'POST',
+  headers: { 'Authorization': 'Bearer ' + access_token, 'Content-Type': 'application/json' },
+  body: JSON.stringify({ message: 'Quel est le nombre de mes notes de frais ?' }) });
+console.log((await r.json()).answer);
+```
 
-## Outils
-| Domaine | Outils actuellement exposes |
+## Points à valider avec votre instance Axelor
+1. `GET /ws/app/info` renvoie bien `user.id` et `user.login` (`AxelorSessionService.validate`).
+2. Entité `com.axelor.apps.hr.db.Expense` et domaine `self.employee.user.id = :uid` (`ExpenseTools`).
+3. Si le cookie `CSRF-TOKEN` est absent (ou HttpOnly), adapter `AuthController`.
+4. Si Axelor tourne à la racine (`/`), remplacer `/axelor-erp/agent/` par `/agent/` dans nginx et le JS.
+
+## Avant la production
+Redis pour les sessions (TTL = durée du JWT), réseau interne ou mTLS pour le MCP, ne jamais journaliser JSESSIONID/CSRF, tests (401 session invalide, JWT expiré, tool OK).
+
+## Mémoire de conversation
+`MessageChatMemoryAdvisor` + `MessageWindowChatMemory` (20 derniers messages, en mémoire).
+La clé de mémoire est `<userId Axelor>:<conversationId>` : un utilisateur ne peut pas lire la conversation d'un autre.
+`DELETE /api/chat/{conversationId}` efface une conversation. Pour la persister : `JdbcChatMemoryRepository` (PostgreSQL).
+
+## Widget de chat
+Servi par l'agent : `/axelor-erp/agent/chat-widget.js` (bulle flottante) et `/axelor-erp/agent/widget.html` (plein cadre).
+
+Test rapide (console de l'onglet Axelor connecté, agent lancé avec `-Dspring-boot.run.profiles=local`) :
+```js
+document.head.appendChild(Object.assign(document.createElement('script'),
+  { src: 'http://localhost:8082/axelor-erp/agent/chat-widget.js' }));
+```
+Intégration permanente : un menu Axelor avec une vue HTML (iframe), dans votre module :
+```xml
+<action-view name="action-ai-assistant" title="Assistant IA">
+  <view type="html" name="http://localhost:8082/axelor-erp/agent/widget.html"/>
+</action-view>
+<menuitem name="menu-ai-assistant" title="Assistant IA" action="action-ai-assistant"/>
+```
+En production (nginx) : `name="/axelor-erp/agent/widget.html"` et `AGENT_FRAME_ANCESTORS='self'`.
+
+## Tools MCP (lecture seule, exécutés avec la session de l'utilisateur)
+| Tool | Rôle |
 |---|---|
-| Notes | `list_my_expenses`, `list_team_expenses`, `get_expense`, `print_expense` |
-| Equipe et justificatifs | `list_my_team`, `list_attachments` |
+| `countMyExpenses` | nombre total de notes de frais |
+| `countMyExpensesByStatus` | nombre pour un statut (DRAFT, WAITING_VALIDATION, VALIDATED, REFUSED, CANCELED) |
+| `totalMyExpenses` | montant total TTC, filtre statut optionnel (max 500 notes, `truncated` si partiel) |
+| `listMyRecentExpenses` | 1 à 20 dernières notes (id, statut, montant TTC, date) + nombre total |
+| `getMyExpenseDetails` | notes avec leurs lignes (date, catégorie, TTC, TVA, commentaire) ; une note précise via `expenseId` |
 
-Le code actuellement present est en lecture seule. Les outils de creation/modification de lignes mentionnes dans
-les anciennes notes d'integration ne sont pas exposes par ce serveur.
+Questions de test : « Combien de notes sont en attente de validation ? », « Quel est le montant total de mes notes validées ? »,
+« Liste mes 3 dernières notes. »
 
-## Regles de securite
-- Modification et suppression uniquement sur des notes en brouillon.
-- `confirm=false` donne un apercu. Le LLM pouvant mettre `true` lui-meme, l'agent doit obtenir l'accord humain.
-- Les outils MCP lisent Axelor avec le compte de service configure sur le serveur ; lui donner des droits limites.
-- L'identite utilisateur est verifiee via `POST /auth/token`. La recherche utilise `User.code` comme identifiant de
-  connexion et refuse les comptes sans exactement un employe ou sans role N2F. Confirmer ce champ sur votre instance.
-- Exposer `/auth/token` uniquement sous HTTPS, conserver `MCP_JWT_SECRET` prive et mettre un reverse proxy avec une
-  limitation de debit adaptee a votre deploiement.
+Vérifier sur votre instance : `statusSelect` (1 brouillon, 2 en attente, 3 validée, 4 refusée, 5 annulée) et les champs
+`inTaxTotal`, `createdOn` de `com.axelor.apps.hr.db.Expense`.
 
-## Integration avec l'agent existant
-L'agent appelle `POST /auth/token` avec les identifiants saisis par l'utilisateur, puis ouvre une connexion MCP
-distincte avec le JWT emis. Le JWT porte l'employe verifie ; aucun `employeeId` fourni par le client ou le modele ne
-sert a signer l'identite.
-
-## A valider sur votre instance
-1. Champs Axelor (verifies sur la branche master d'axelor-open-suite ; votre version peut differer).
-2. Totaux de la note (inTaxTotal) apres rattachement : Axelor les calcule parfois seulement depuis l'ecran.
-3. Droits du compte de service sur DMSFile et MetaFile.
-
-## Non couvert
-Workflow confirmer / valider / refuser / rembourser (a brancher sur les actions Axelor, pas en
-ecrivant statusSelect), lignes kilometriques, modification de l'en-tete de note.
-
-## Docker
-
-Créer le fichier local `.env` à partir de `.env.example`, puis démarrer avec Docker Compose :
-
+## Tests
 ```bash
-cp .env.example .env
-# renseigner les valeurs Axelor et MCP_JWT_SECRET (au moins 32 caracteres, obligatoire)
-docker-compose up -d --build
+cd mcp-server && mvn test
+cd n2f-agent-ai && mvn test
 ```
+Couverts : validation de session (valide, anonyme, 404, HTML, expirée), échange CSRF/JWT (le JSESSIONID n'est jamais dans le jeton),
+filtre de clé interne du MCP, requêtes Axelor (cookies, filtre utilisateur, filtre statut, erreurs sans fuite), limitation de débit.
 
-Generer une valeur aleatoire pour `MCP_JWT_SECRET` (par exemple `openssl rand -hex 32`), la mettre dans `.env`,
-puis redemarrer le conteneur. Le meme secret doit etre utilise par le service qui emet les JWT.
+## Durcissement
+Limite de 20 requêtes/min/utilisateur (`AGENT_RATE_LIMIT`), erreurs LLM/MCP renvoyées en 502 sans détail.
+Reste à faire avec l'infra : sessions dans Redis, mémoire persistée en PostgreSQL.
 
-Endpoint : `http://127.0.0.1:8090/mcp`.
+## Scan de justificatifs
+Dans le widget, 📎 → photo du ticket → le modèle vision extrait fournisseur, date, TTC, TVA, devise, catégorie →
+l'utilisateur relit/corrige → « Créer le brouillon ».
 
-Image Docker locale :
+```
+widget ──photo──▶ agent /api/receipts/scan ──▶ modèle vision (sans outils)      [rien écrit]
+widget ◀─formulaire pré-rempli──┘
+widget ──confirmation──▶ agent /api/receipts/{id}/confirm ──▶ mcp-server /internal/expenses/draft ──▶ Axelor
+```
+Sécurité : l'écriture n'est PAS un tool MCP (le LLM ne peut pas écrire) ; contenu de l'image traité comme non fiable ;
+type d'image vérifié par signature ; 5 scans en attente max par utilisateur, 15 min ; la photo est réduite côté navigateur
+(EXIF/GPS supprimés).
 
+**Confidentialité** : l'image est envoyée au fournisseur du modèle vision (Groq par défaut). Vérifiez son contrat de traitement
+des données avant usage réel (tickets = noms, fragments de carte...).
+
+### Écriture dans Axelor (activée par défaut ; mode test disponible)
+1. `EXPENSE_WRITE_ENABLED=false` (mode test, utile pour déboguer) : « Créer le brouillon » prépare la requête sans l'envoyer. Les lectures
+   (employé, société, catégories) sont réelles : elles valident déjà votre modèle de données.
+2. Créez à la main une note de frais avec 1 ligne dans Axelor, ouvrez F12 → Réseau, et comparez les corps des requêtes
+   `POST /ws/rest/com.axelor.apps.hr.db.Expense` et `…ExpenseLine` avec `ExpenseDraftService.expense()/line()`. Ajustez les champs, puis
+   laissez `EXPENSE_WRITE_ENABLED=true` (valeur par défaut). En cas de refus, le détail d'Axelor est dans le log du `mcp-server` (jamais côté client).
+
+### Modèles vision (principal + secours)
+`AGENT_VISION_PROVIDER` (groq | gemini) est essayé en premier ; en cas d'erreur ou de réponse illisible, `AGENT_VISION_FALLBACK`
+prend le relais (défaut : gemini, ignoré si `GEMINI_API_KEY` est vide). Le log indique quel fournisseur a lu le justificatif.
+Lister les modèles accessibles à vos clés :
 ```bash
-docker build -t softstream2027/n2f-mcp-expense:latest .
-docker run --rm -p 8090:8090 --env-file .env softstream2027/n2f-mcp-expense:latest
+curl -s https://api.groq.com/openai/v1/models -H "Authorization: Bearer $GROQ_API_KEY" | grep -o '"id": *"[^"]*"'
+curl -s https://generativelanguage.googleapis.com/v1beta/openai/models -H "Authorization: Bearer $GEMINI_API_KEY" | grep -o '"id": *"[^"]*"'
 ```
+Les variables `EMBEDDING_*` ne servent pas encore : elles seront utilisées par le RAG.
 
-## Publication Docker Hub
-
-Le pipeline GitHub Actions publie `softstream2027/n2f-mcp-expense` lors des pushes vers `main`/`master` et des tags `v*`.
-
-Dans GitHub, ajouter les secrets du dépôt :
-
-- `DOCKERHUB_USERNAME` : `softstream2027`
-- `DOCKERHUB_TOKEN` : token d'accès Docker Hub
-
-Images générées : tag `latest`, SHA du commit et tag de version (par exemple `v1.0.0`).
-
-Pour lancer directement l'image publiée :
-
-```bash
-docker-compose pull
-docker-compose up -d
-```
-
-## Publication GitHub
-
-```bash
-git init
-git add .
-git commit -m "Initial commit"
-git branch -M main
-git remote add origin https://github.com/softstream2027/n2f-mcp-expense.git
-git push -u origin main
-```
+### Ligne imbriquée dans `generalExpenseLineList`
+La note est créée en une seule requête, la ligne étant imbriquée dans la liste utilisée par le formulaire Axelor
+(`expense.lines-field`, variable `EXPENSE_LINES_FIELD`, défaut `generalExpenseLineList`) : Axelor renseigne lui-même la relation
+inverse. Comme Axelor ignore sans erreur un champ inconnu, l'agent vérifie ensuite que la ligne est rattachée
+(`size(self.<champ>) > 0`) ; sinon la note vide est supprimée (`removeAll`) ou signalée à l'utilisateur.
+Les totaux de la note (calculés par la logique métier d'Axelor à l'enregistrement dans l'interface) peuvent rester à 0 tant que
+la note n'a pas été ouverte et enregistrée dans Axelor.

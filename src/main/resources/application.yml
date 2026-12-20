@@ -1,0 +1,19 @@
+server.port: 8081
+
+spring:
+  application.name: axelor-mcp-server
+  ai.mcp.server:
+    name: axelor-mcp-server
+    version: 1.0.0
+    type: SYNC
+
+axelor.base-url: ${AXELOR_BASE_URL:http://localhost:8080/axelor-erp}
+mcp.internal-key: ${MCP_INTERNAL_KEY}
+
+# Écriture dans Axelor : activée par défaut (toujours après confirmation humaine). false = mode test, requête préparée mais NON envoyée
+expense.write.enabled: ${EXPENSE_WRITE_ENABLED:true}
+spring.servlet.multipart:
+  max-file-size: 5MB
+  max-request-size: 6MB
+# Nom de la liste des lignes sur Expense (formulaire Axelor : generalExpenseLineList)
+expense.lines-field: ${EXPENSE_LINES_FIELD:generalExpenseLineList}
