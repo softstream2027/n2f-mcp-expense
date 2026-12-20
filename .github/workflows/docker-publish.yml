@@ -2,10 +2,10 @@ name: Build and publish Docker image
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop,n2f]
     tags: ['v*']
   pull_request:
-    branches: [main, develop]
+    branches: [main, develop,n2f]
   workflow_dispatch:
 
 permissions:
