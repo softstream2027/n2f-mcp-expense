@@ -1,7 +1,7 @@
 # Socle Axelor + Agent IA (Spring AI + MCP)
 
 - `n2f-agent-ai` (8082) : échange session Axelor → JWT, chat (ChatClient + client MCP)
-- `mcp-server` (3000) : serveur MCP, tool `countMyExpenses`
+- `mcp-server` (8081) : serveur MCP, tool `countMyExpenses`
 - `nginx.conf` : reverse proxy, agent exposé sous `/axelor-erp/agent/`
 
 ## Lancer
@@ -122,3 +122,53 @@ inverse. Comme Axelor ignore sans erreur un champ inconnu, l'agent vérifie ensu
 (`size(self.<champ>) > 0`) ; sinon la note vide est supprimée (`removeAll`) ou signalée à l'utilisateur.
 Les totaux de la note (calculés par la logique métier d'Axelor à l'enregistrement dans l'interface) peuvent rester à 0 tant que
 la note n'a pas été ouverte et enregistrée dans Axelor.
+
+### Société active, devise, période, statut
+- **Lecture** : toutes les requêtes (tools) sont limitées aux notes de l'employé ET de la **société active** de l'utilisateur
+  (`User.activeCompany`, relue à chaque appel). Une note d'une autre société n'est jamais retournée.
+- **Création** : `company` et `currency` (devise de la société) sont renseignés ; `period` = période de la société qui contient la
+  date du jour (`Period.year.company`, option `EXPENSE_PERIOD_YEAR_TYPE` pour imposer le type d'année) ; si aucune période n'est
+  trouvée, la note est créée quand même et le message le signale.
+- **Statut initial** : `EXPENSE_INITIAL_STATUS=2` (en attente de validation) ; `1` pour revenir au brouillon.
+- **`typeSelect`** : `EXPENSE_TYPE_SELECT` (vide = non envoyé).
+Création par API REST : la logique du bouton « Envoyer » d'Axelor (numéro de séquence, notifications, date d'envoi...) n'est pas
+exécutée ; vérifiez dans Axelor que la note créée est cohérente.
+
+## Production : agent sous le même domaine qu'Axelor (Caddy)
+Le cookie `JSESSIONID` (HttpOnly) n'est envoyé qu'à **son hôte exact** : un agent sur un autre sous-domaine
+(`agent-ai.exemple.org` vs `axelor.exemple.org`) ne le reçoit jamais, et l'échange session → JWT échoue
+(« Session Axelor introuvable »). Les suffixes publics comme `duckdns.org` empêchent aussi de partager un cookie entre sous-domaines.
+Solution : servir l'agent **sous le domaine d'Axelor**, dans le bloc Caddy d'Axelor, avant le `handle` par défaut :
+
+```caddy
+{$AXELOR_DOMAIN} {
+	tls { protocols tls1.2 tls1.3 }
+	import common
+	request_body { max_size 20MB }
+
+	# Agent IA : même origine qu'Axelor (cookie de session, pas de CORS)
+	handle_path /agent/* {
+		reverse_proxy n2f-agent-ai:3001 {
+			transport http { read_timeout 120s }
+		}
+	}
+
+	handle {
+		reverse_proxy app:8080 {
+			transport http { read_timeout 1800s write_timeout 1800s }
+		}
+	}
+}
+```
+Le widget se charge alors depuis `https://<domaine-axelor>/agent/chat-widget.js` (ou `/agent/widget.html` en iframe).
+Côté conteneurs : `AXELOR_BASE_URL=http://app:8080` pour l'agent et le MCP (réseau interne, sans `/axelor-erp`).
+Pas de CORS à configurer (`AGENT_CORS_ORIGINS` vide). Le sous-domaine `agent-ai...` peut rester pour d'autres usages (Telegram, mobile),
+mais pas pour l'échange de session du widget.
+
+### Production : « Invalid CORS request » (403) sur /auth/exchange
+Tout POST du navigateur porte un en-tête `Origin`, même vers sa propre origine. Derrière Caddy (TLS terminé au proxy), Spring voit
+du `http` et juge la requête cross-origin ; sans origine autorisée il répond 403. Deux réglages sur le conteneur de l'agent :
+```yaml
+AGENT_CORS_ORIGINS: https://${AXELOR_DOMAIN}           # autorise explicitement l'origine d'Axelor
+SERVER_FORWARD_HEADERS_STRATEGY: native                # lit X-Forwarded-Proto/Host envoyés par Caddy
+```

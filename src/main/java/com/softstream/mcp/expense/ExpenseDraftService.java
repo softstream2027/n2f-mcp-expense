@@ -2,6 +2,7 @@ package com.softstream.mcp.expense;
 
 import com.softstream.mcp.axelor.AxelorClient;
 import com.softstream.mcp.axelor.UserCtx;
+import com.softstream.mcp.axelor.UserScopeService;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
@@ -15,8 +16,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 /**
- * Écriture d'un brouillon de note de frais, déclenchée UNIQUEMENT par une confirmation humaine
- * (API interne REST). Ce n'est volontairement pas un tool MCP : le LLM ne peut pas écrire dans Axelor.
+ * Écriture d'une note de frais, déclenchée UNIQUEMENT par une confirmation humaine (API interne REST).
+ * Ce n'est volontairement pas un tool MCP : le LLM ne peut pas écrire dans Axelor.
  */
 @Service
 public class ExpenseDraftService {
@@ -26,7 +27,7 @@ public class ExpenseDraftService {
   static final String EXPENSE = "com.axelor.apps.hr.db.Expense";
   static final String EMPLOYEE = "com.axelor.apps.hr.db.Employee";
   static final String PRODUCT = "com.axelor.apps.base.db.Product";
-  static final String USER = "com.axelor.auth.db.User";
+  static final String PERIOD = "com.axelor.apps.base.db.Period";
 
   public record Product(long id, String name) {}
 
@@ -57,17 +58,23 @@ public class ExpenseDraftService {
                             Map<String, Object> payload, String message) {}
 
   private final AxelorClient client;
+  private final UserScopeService scope;
+  private final ExpenseDefaults defaults;
   private final boolean writeEnabled;
   private final String linesField;
 
   public ExpenseDraftService(
       AxelorClient client,
+      UserScopeService scope,
+      ExpenseDefaults defaults,
       @Value("${expense.write.enabled:true}") boolean writeEnabled,
       @Value("${expense.lines-field:generalExpenseLineList}") String linesField) {
     if (!linesField.matches("[A-Za-z][A-Za-z0-9]*")) {
       throw new IllegalArgumentException("expense.lines-field invalide : " + linesField);
     }
     this.client = client;
+    this.scope = scope;
+    this.defaults = defaults;
     this.writeEnabled = writeEnabled;
     this.linesField = linesField;
   }
@@ -88,11 +95,22 @@ public class ExpenseDraftService {
     long employeeId = firstId(
         client.search(u, EMPLOYEE, "self.user.id = :uid", Map.of("uid", u.userId()), List.of("id"), 1, null).data(),
         "Aucun employé n'est lié à votre compte Axelor.");
-    long companyId = activeCompanyId(u);
+    var company = scope.activeCompany(u);
+
+    List<String> warnings = new ArrayList<>();
+    if (company.currencyId() == null) {
+      warnings.add("La devise de la société est introuvable : renseignez-la dans la note.");
+    }
+    Long periodId = findPeriod(u, company.id());
+    if (periodId == null) {
+      warnings.add("Aucune période ouverte n'a été trouvée pour la société : renseignez-la dans la note.");
+    }
 
     if (!writeEnabled) {
-      return new DraftResult(true, null, false, expense(employeeId, companyId, line(r, employeeId, null)),
-          "Mode test : rien n'a été écrit dans Axelor. La requête de création a seulement été préparée.");
+      return new DraftResult(true, null, false,
+          expense(employeeId, company.id(), company.currencyId(), periodId, line(r, employeeId, null)),
+          "Mode test : rien n'a été écrit dans Axelor. La requête de création a seulement été préparée."
+              + suffix(warnings));
     }
 
     Long fileId = null;
@@ -106,8 +124,8 @@ public class ExpenseDraftService {
 
     // Une seule requête, comme le formulaire Axelor : la ligne est imbriquée dans la liste de la note
     // et Axelor renseigne lui-même la relation inverse.
-    Map<?, ?> created = firstRecord(client.postJson(u, "/ws/rest/{model}",
-        Map.of("data", expense(employeeId, companyId, line(r, employeeId, fileId))), EXPENSE));
+    Map<?, ?> created = firstRecord(client.postJson(u, "/ws/rest/{model}", Map.of("data",
+        expense(employeeId, company.id(), company.currencyId(), periodId, line(r, employeeId, fileId))), EXPENSE));
     Long expenseId = created == null ? null : idOf(created);
     if (expenseId == null) throw new IllegalStateException("Axelor n'a pas renvoyé l'identifiant de la note");
 
@@ -118,9 +136,29 @@ public class ExpenseDraftService {
     }
 
     boolean attached = fileId != null;
-    String msg = "Brouillon de note de frais n°" + expenseId + " créé dans Axelor avec 1 ligne."
-        + (attached ? "" : " Le justificatif n'a pas pu être joint : ajoutez-le manuellement.");
+    String msg = "Note de frais n°" + expenseId + " créée dans Axelor (" + statusLabel(defaults.initialStatus())
+        + ") avec 1 ligne."
+        + (attached ? "" : " Le justificatif n'a pas pu être joint : ajoutez-le manuellement.")
+        + suffix(warnings);
     return new DraftResult(false, expenseId, attached, null, msg);
+  }
+
+  /** Période (de la société) qui contient la date du jour ; null si introuvable, sans bloquer la création. */
+  private Long findPeriod(UserCtx u, long companyId) {
+    try {
+      String domain = "self.year.company.id = :cid AND self.fromDate <= current_date AND self.toDate >= current_date";
+      Map<String, Object> ctx = new LinkedHashMap<>();
+      ctx.put("cid", companyId);
+      if (defaults.periodYearType() != null) {
+        domain += " AND self.year.typeSelect = :yt";
+        ctx.put("yt", defaults.periodYearType());
+      }
+      var rows = client.search(u, PERIOD, domain, ctx, List.of("id"), 1, List.of("-fromDate")).data();
+      return rows.isEmpty() ? null : idOf(rows.get(0));
+    } catch (RuntimeException e) {
+      log.warn("Recherche de la période impossible : {}", e.getMessage());
+      return null;
+    }
   }
 
   /** Domaine JPQL : échoue (donc false) si le champ de liste n'existe pas dans cette version d'Axelor. */
@@ -162,26 +200,35 @@ public class ExpenseDraftService {
     return line;
   }
 
-  private Map<String, Object> expense(long employeeId, long companyId, Map<String, Object> line) {
+  private Map<String, Object> expense(long employeeId, long companyId, Long currencyId, Long periodId,
+                                      Map<String, Object> line) {
     Map<String, Object> e = new LinkedHashMap<>();
     e.put("employee", Map.of("id", employeeId));
     e.put("company", Map.of("id", companyId));
-    e.put("statusSelect", 1); // brouillon
+    if (currencyId != null) e.put("currency", Map.of("id", currencyId));   // devise de la société
+    if (periodId != null) e.put("period", Map.of("id", periodId));
+    e.put("statusSelect", defaults.initialStatus());                       // 2 = en attente de validation
+    if (defaults.typeSelect() != null) e.put("typeSelect", defaults.typeSelect());
     e.put(linesField, List.of(line));
     return e;
   }
 
-  private static Map<?, ?> firstRecord(Map<String, Object> res) {
-    return res.get("data") instanceof List<?> l && !l.isEmpty() && l.get(0) instanceof Map<?, ?> m ? m : null;
+  private static String suffix(List<String> warnings) {
+    return warnings.isEmpty() ? "" : " Attention : " + String.join(" ", warnings);
   }
 
-  private long activeCompanyId(UserCtx u) {
-    var rows = client.search(u, USER, "self.id = :uid", Map.of("uid", u.userId()),
-        List.of("id", "activeCompany"), 1, null).data();
-    if (!rows.isEmpty() && rows.get(0).get("activeCompany") instanceof Map<?, ?> c && idOf(c) != null) {
-      return idOf(c);
-    }
-    throw new IllegalStateException("Aucune société active n'est définie sur votre compte Axelor.");
+  private static String statusLabel(int code) {
+    return switch (code) {
+      case 1 -> "brouillon";
+      case 2 -> "en attente de validation";
+      case 3 -> "validée";
+      case 4 -> "refusée";
+      default -> "annulée";
+    };
+  }
+
+  private static Map<?, ?> firstRecord(Map<String, Object> res) {
+    return res.get("data") instanceof List<?> l && !l.isEmpty() && l.get(0) instanceof Map<?, ?> m ? m : null;
   }
 
   private static long firstId(List<Map<String, Object>> rows, String error) {

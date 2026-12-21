@@ -6,6 +6,9 @@ services:
       MCP_INTERNAL_KEY: ${MCP_INTERNAL_KEY}
       EXPENSE_WRITE_ENABLED: ${EXPENSE_WRITE_ENABLED:-true}
       EXPENSE_LINES_FIELD: ${EXPENSE_LINES_FIELD:-generalExpenseLineList}
+      EXPENSE_INITIAL_STATUS: ${EXPENSE_INITIAL_STATUS:-2}
+      EXPENSE_TYPE_SELECT: ${EXPENSE_TYPE_SELECT:-}
+      EXPENSE_PERIOD_YEAR_TYPE: ${EXPENSE_PERIOD_YEAR_TYPE:-}
     extra_hosts: ["host.docker.internal:host-gateway"]
 
   ai-agent:
@@ -23,6 +26,8 @@ services:
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       GEMINI_VISION_MODEL: ${GEMINI_VISION_MODEL:-gemini-3.5-flash}
       RECEIPT_CURRENCY: ${RECEIPT_CURRENCY:-}
+      AGENT_CORS_ORIGINS: ${AGENT_CORS_ORIGINS:-}
+      SERVER_FORWARD_HEADERS_STRATEGY: native
     depends_on: [mcp-server]
     extra_hosts: ["host.docker.internal:host-gateway"]
 

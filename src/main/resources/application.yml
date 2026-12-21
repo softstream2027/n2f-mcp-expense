@@ -17,3 +17,8 @@ spring.servlet.multipart:
   max-request-size: 6MB
 # Nom de la liste des lignes sur Expense (formulaire Axelor : generalExpenseLineList)
 expense.lines-field: ${EXPENSE_LINES_FIELD:generalExpenseLineList}
+
+# Valeurs par défaut des notes créées par l'agent
+expense.initial-status: ${EXPENSE_INITIAL_STATUS:2}        # 2 = en attente de validation ; 1 = brouillon
+expense.type-select: ${EXPENSE_TYPE_SELECT:}               # Expense.typeSelect ; vide = champ non envoyé
+expense.period-year-type: ${EXPENSE_PERIOD_YEAR_TYPE:}     # Year.typeSelect de la période ; vide = tous types

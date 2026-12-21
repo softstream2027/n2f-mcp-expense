@@ -30,13 +30,13 @@ public class ExpenseTools {
   }
 
   @McpTool(name = "countMyExpenses",
-      description = "Retourne le nombre total de notes de frais de l'utilisateur connecté, tous statuts confondus")
+      description = "Retourne le nombre total de notes de frais de l'utilisateur connecté (société active uniquement), tous statuts confondus")
   public ExpenseCount countMyExpenses(McpMeta meta) {
     return new ExpenseCount(service.count(UserCtx.from(meta), null), "ALL");
   }
 
   @McpTool(name = "countMyExpensesByStatus",
-      description = "Retourne le nombre de notes de frais de l'utilisateur connecté pour un statut donné")
+      description = "Retourne le nombre de notes de frais de l'utilisateur connecté (société active uniquement) pour un statut donné")
   public ExpenseCount countMyExpensesByStatus(
       McpMeta meta,
       @McpToolParam(description = "Statut : " + STATUSES, required = true) String status) {
@@ -46,7 +46,7 @@ public class ExpenseTools {
   }
 
   @McpTool(name = "totalMyExpenses",
-      description = "Retourne le montant total TTC des notes de frais de l'utilisateur connecté, "
+      description = "Retourne le montant total TTC des notes de frais de l'utilisateur connecté (société active uniquement), "
           + "éventuellement limité à un statut. Le champ truncated indique un total partiel.")
   public AmountTotal totalMyExpenses(
       McpMeta meta,
@@ -55,7 +55,7 @@ public class ExpenseTools {
   }
 
   @McpTool(name = "listMyRecentExpenses",
-      description = "Liste les notes de frais les plus récentes de l'utilisateur connecté "
+      description = "Liste les notes de frais les plus récentes de l'utilisateur connecté (société active uniquement) "
           + "(identifiant, statut, montant TTC, date de création), sans le détail des lignes. "
           + "Le champ total donne le nombre total de notes de l'utilisateur.")
   public ExpenseList listMyRecentExpenses(
@@ -66,7 +66,7 @@ public class ExpenseTools {
   }
 
   @McpTool(name = "getMyExpenseDetails",
-      description = "Retourne le détail des notes de frais de l'utilisateur connecté avec leurs LIGNES "
+      description = "Retourne le détail des notes de frais de l'utilisateur connecté (société active uniquement) avec leurs LIGNES "
           + "(date, catégorie, montant TTC, TVA, commentaire). Sans expenseId : les notes les plus récentes ; "
           + "avec expenseId : cette note uniquement.")
   public ExpenseDetailsList getMyExpenseDetails(
