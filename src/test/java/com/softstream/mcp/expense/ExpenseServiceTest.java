@@ -39,7 +39,8 @@ class ExpenseServiceTest {
     RestClient.Builder builder = RestClient.builder();
     server = MockRestServiceServer.bindTo(builder).build();
     var client = new AxelorClient(builder, BASE);
-    service = new ExpenseService(client, new UserScopeService(client), "generalExpenseLineList");
+    service = new ExpenseService(client, new UserScopeService(client), "generalExpenseLineList",
+        "n2f manager", "N2F");
   }
 
   /** Chaque appel commence par la lecture de la société active de l'utilisateur. */
@@ -81,17 +82,32 @@ class ExpenseServiceTest {
   }
 
   @Test
-  void totalSumsAmountsAndFlagsTruncation() {
+  void totalReadsAllPagesAndSumsCompanyCurrencyAmounts() {
     expectCompany();
     server.expect(requestTo(URL))
+        .andExpect(jsonPath("$.data._domainContext.after").value(0))
         .andRespond(withSuccess(
-            "{\"status\":0,\"total\":900,\"data\":[{\"id\":1,\"inTaxTotal\":10.50},{\"id\":2,\"inTaxTotal\":\"4.25\"},{\"id\":3}]}",
+            "{\"status\":0,\"total\":3,\"data\":["
+                + "{\"id\":1,\"inTaxTotal\":10.50,\"companyInTaxTotal\":10.50,"
+                + "\"currency.code\":\"TND\",\"company.currency.code\":\"TND\"},"
+                + "{\"id\":2,\"inTaxTotal\":1.00,\"companyInTaxTotal\":4.25,"
+                + "\"currency.code\":\"EUR\",\"company.currency.code\":\"TND\"}]}",
+            MediaType.APPLICATION_JSON));
+    server.expect(requestTo(URL))
+        .andExpect(jsonPath("$.data._domainContext.after").value(2))
+        .andRespond(withSuccess(
+            "{\"status\":0,\"total\":1,\"data\":["
+                + "{\"id\":3,\"inTaxTotal\":5.00,\"companyInTaxTotal\":0,"
+                + "\"currency.code\":\"EUR\",\"company.currency.code\":\"TND\"}]}",
             MediaType.APPLICATION_JSON));
 
     var res = service.total(user, null);
+
     assertThat(res.totalInclTax()).isEqualByComparingTo(new BigDecimal("14.75"));
-    assertThat(res.count()).isEqualTo(900);
-    assertThat(res.truncated()).isTrue();
+    assertThat(res.count()).isEqualTo(3);
+    assertThat(res.unconverted()).isEqualTo(1); // EUR sans montant converti : exclu
+    assertThat(res.truncated()).isFalse();
+    server.verify();
   }
 
   @Test
@@ -135,6 +151,7 @@ class ExpenseServiceTest {
     assertThat(Status.parse("validée")).isEqualTo(Status.VALIDATED);
     assertThat(Status.parse("en attente")).isEqualTo(Status.WAITING_VALIDATION);
     assertThat(Status.parse("refused")).isEqualTo(Status.REFUSED);
+    assertThat(Status.parse("remboursée")).isEqualTo(Status.REIMBURSED);
     assertThat(Status.parse(null)).isNull();
     assertThatThrownBy(() -> Status.parse("nimporte")).isInstanceOf(IllegalArgumentException.class);
   }
