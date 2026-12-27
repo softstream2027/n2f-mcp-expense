@@ -177,12 +177,19 @@ class ExpenseServiceTest {
                 + "\"totalTax\":15.64,\"comments\":\"Café Central - déjeuner\",\"expenseProduct.name\":\"Restaurant\"}]}",
             MediaType.APPLICATION_JSON));
 
+    server.expect(requestTo(LINES_URL))
+        .andExpect(jsonPath("$.data._domain").value(containsString("self.kilometricExpense.company.id = :cid")))
+        .andExpect(jsonPath("$.data._domain").value(containsString("self.kilometricExpense.employee.user.id = :uid")))
+        .andRespond(withSuccess("{\"status\":0,\"total\":1,\"data\":[{\"id\":502,\"distance\":0.25}]}",
+            MediaType.APPLICATION_JSON));
+
     var res = service.details(user, null, 2);
 
     assertThat(res.total()).isEqualTo(6);
     var e = res.expenses().get(0);
     assertThat(e.status()).isEqualTo("DRAFT");
     assertThat(e.lines()).hasSize(1);
+    assertThat(e.kilometricLines()).hasSize(1);
     assertThat(e.lines().get(0).category()).isEqualTo("Restaurant");
     assertThat(e.lines().get(0).amountInclTax()).isEqualByComparingTo(new BigDecimal("93.85"));
     server.verify();

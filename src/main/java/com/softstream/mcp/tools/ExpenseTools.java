@@ -112,8 +112,8 @@ public class ExpenseTools {
   }
 
   @McpTool(name = "getMyExpenseDetails",
-      description = "Retourne le détail des notes de frais de l'utilisateur connecté (société active uniquement) avec leurs LIGNES "
-          + "(date, catégorie, montant TTC, TVA, commentaire). Sans expenseId : les notes les plus récentes ; "
+      description = "Retourne le détail des notes de frais de l'utilisateur connecté (société active uniquement) avec TOUTES leurs lignes : "
+          + "lines (frais généraux) et kilometricLines (frais kilométriques). Sans expenseId : les notes les plus récentes ; "
           + "avec expenseId : cette note uniquement.")
   public ExpenseDetailsList getMyExpenseDetails(
       McpMeta meta,

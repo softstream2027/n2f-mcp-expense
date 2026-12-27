@@ -69,7 +69,8 @@ public class ExpenseService {
                             BigDecimal tax, String comments, String currency,
                             BigDecimal companyAmountInclTax, String companyCurrency) {}
   public record ExpenseDetails(long id, String status, BigDecimal amountInclTax, String createdOn,
-                               List<LineSummary> lines) {}
+                               List<LineSummary> lines,
+                               List<KilometricLine> kilometricLines) {}
   public record ExpenseDetailsList(long total, List<ExpenseDetails> expenses) {}
 
   /** Montants d'une ligne ; null si non renseignés ou non convertis. */
@@ -304,7 +305,8 @@ public class ExpenseService {
     for (Map<String, Object> row : page.data()) {
       ExpenseSummary e = summary(row);
       out.add(new ExpenseDetails(e.id(), e.status(), e.amountInclTax(), e.createdOn(),
-          lines(u, e, cid)));
+          lines(u, e, cid),
+          kilometricRows(u, new Access(cid, false, null), null, e.id()).items()));
     }
     return new ExpenseDetailsList(page.total(), out);
   }
