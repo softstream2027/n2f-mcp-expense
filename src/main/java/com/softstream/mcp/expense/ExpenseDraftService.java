@@ -249,6 +249,7 @@ public class ExpenseDraftService {
     return switch (mime) {
       case "image/png" -> ".png";
       case "image/webp" -> ".webp";
+      case "application/pdf" -> ".pdf";
       default -> ".jpg";
     };
   }

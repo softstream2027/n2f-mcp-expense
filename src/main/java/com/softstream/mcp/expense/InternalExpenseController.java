@@ -27,7 +27,7 @@ import org.springframework.web.multipart.MultipartFile;
 @RequestMapping("/internal")
 public class InternalExpenseController {
 
-  private static final long MAX_FILE = 5L * 1024 * 1024;
+  private static final long MAX_FILE = 10L * 1024 * 1024;
 
   private final ExpenseDraftService service;
 
@@ -55,7 +55,8 @@ public class InternalExpenseController {
     if (file != null && !file.isEmpty()) {
       if (file.getSize() > MAX_FILE) throw new IllegalArgumentException("Fichier trop volumineux");
       bytes = file.getBytes();
-      if (file.getContentType() != null && file.getContentType().startsWith("image/")) mime = file.getContentType();
+      String type = file.getContentType();
+      if (type != null && (type.startsWith("image/") || type.equals("application/pdf"))) mime = type;
     }
     return service.createDraft(new UserCtx(userId, session, csrf), draft, bytes, mime);
   }
